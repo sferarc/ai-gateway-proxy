@@ -3,29 +3,29 @@ packages:
   - .
   - examples/*
 catalog:
-  '@ai-sdk/gateway': 4.0.163
+  '@ai-sdk/gateway': 4.0.167
   '@ai-sdk/provider': 4.0.40
-  '@ai-sdk/provider-utils': 5.0.88
-  '@arethetypeswrong/cli': 0.18.5
-  '@biomejs/biome': 2.6.10
-  '@changesets/cli': 3.1.0
-  '@types/koa': 3.0.4
-  '@types/node': 26.6.11
+  '@ai-sdk/provider-utils': 5.0.92
+  '@arethetypeswrong/cli': 0.18.6
+  '@biomejs/biome': 2.6.11
+  '@changesets/cli': 3.2.0
+  '@types/koa': 3.0.6
+  '@types/node': 26.6.12
   '@types/react': 19.3.3
   '@types/react-dom': 19.3.0
-  '@vercel/oidc': 5.0.1
-  ai: 7.1.1
-  bunchee: 7.1.0
+  '@vercel/oidc': 6.0.0
+  ai: 7.1.5
+  bunchee: 7.1.1
   dotenv: 18.0.10
-  fastify: 5.12.8
+  fastify: 5.12.9
   # Held at h3 1.x: Nuxt ships the v1 API. See scripts/config/manual-catalog-pins.yaml.
   h3: 1.15.11
-  hono: 4.13.23
+  hono: 5.0.2
   is-tree-shakable: 0.6.0
-  knip: 6.53.0
+  knip: 6.56.0
   koa: 3.3.0
-  lefthook: 2.3.1
-  next: 16.5.0
+  lefthook: 2.3.2
+  next: 16.5.1
   react: 19.3.1
   react-dom: 19.3.1
   # bunchee emits declarations through the TypeScript 6 JavaScript API, which TypeScript 7
