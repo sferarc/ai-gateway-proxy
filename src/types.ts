@@ -82,14 +82,7 @@ export type ProxyErrorCode =
  * The kind of a call that is not a language model call, named after the `@ai-sdk/gateway` model it comes from.
  */
 export type ModelCallKind =
-	| "embedding"
-	| "image"
-	| "video"
-	| "speech"
-	| "transcription"
-	| "reranking"
-	| "decision"
-	| "batch";
+	"embedding" | "image" | "video" | "speech" | "transcription" | "reranking" | "decision" | "batch";
 
 /**
  * What `beforeRawRequest` receives.

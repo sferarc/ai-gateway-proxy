@@ -33,8 +33,7 @@ export async function getGatewayAuthToken(): Promise<GatewayAuthToken | null> {
  * A gateway API key, or a function of the incoming request that returns one.
  */
 export type GatewayApiKey =
-	| string
-	| ((request: Request) => string | null | undefined | Promise<string | null | undefined>);
+	string | ((request: Request) => string | null | undefined | Promise<string | null | undefined>);
 
 /**
  * Resolves the `apiKey` option for one request. Returns `null` when it gives no key or throws,
@@ -65,8 +64,7 @@ export async function resolveApiKeyOption(
  * A Vercel team ID or slug, or a function of the incoming request that returns one.
  */
 export type GatewayTeamIdOrSlug =
-	| string
-	| ((request: Request) => string | null | undefined | Promise<string | null | undefined>);
+	string | ((request: Request) => string | null | undefined | Promise<string | null | undefined>);
 
 /**
  * Resolves the `teamIdOrSlug` option for one request. Unset, empty, `null` or `undefined` is no
