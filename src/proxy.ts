@@ -20,6 +20,7 @@ import type {
 } from "./types";
 
 const DEFAULT_BASE_URL = "https://ai-gateway.vercel.sh/v4/ai";
+const DEFAULT_MAX_BODY_BYTES = 10 * 1024 * 1024;
 const PROTOCOL_VERSION = "0.0.1";
 const MAX_ERROR_EXCERPT_LENGTH = 200;
 // Request ids for matching gateway-side logs, and the rate limit headers the AI SDK backs off on.
@@ -222,6 +223,51 @@ function proxyErrorResponse(
 		status,
 		headers: { "content-type": "application/json" },
 	});
+}
+
+function bodyTooLargeResponse(maxBodyBytes: number): Response {
+	return proxyErrorResponse(
+		413,
+		"invalid_request_error",
+		"body_too_large",
+		`Request body too large: the limit is ${maxBodyBytes} bytes`,
+	);
+}
+
+function exceedsContentLength(request: Request, maxBodyBytes: number): boolean {
+	const declared = request.headers.get("content-length");
+	return declared !== null && /^\d+$/.test(declared) && Number(declared) > maxBodyBytes;
+}
+
+/**
+ * Reads the body as text, or returns `undefined` after cancelling it once it passes `maxBodyBytes`.
+ */
+async function readBodyText(
+	body: ReadableStream<Uint8Array>,
+	maxBodyBytes: number,
+): Promise<string | undefined> {
+	const reader = body.getReader();
+	const chunks: Uint8Array[] = [];
+	let received = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) {
+			break;
+		}
+		received += value.byteLength;
+		if (received > maxBodyBytes) {
+			await reader.cancel().catch(() => {});
+			return undefined;
+		}
+		chunks.push(value);
+	}
+	const whole = new Uint8Array(received);
+	let offset = 0;
+	for (const chunk of chunks) {
+		whole.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+	return new TextDecoder().decode(whole);
 }
 
 function isRedirect(res: Response): boolean {
@@ -682,6 +728,7 @@ async function runAfterRawResponse(
 export const createGatewayProxy = ({
 	apiKey,
 	baseUrl = DEFAULT_BASE_URL,
+	maxBodyBytes = DEFAULT_MAX_BODY_BYTES,
 	headers,
 	teamIdOrSlug,
 	fetch: customFetch,
@@ -693,10 +740,17 @@ export const createGatewayProxy = ({
 	beforeRawRequest,
 	afterRawResponse,
 }: CreateGatewayProxyOptions = {}): CreateGatewayProxyResult => {
+	if (!Number.isSafeInteger(maxBodyBytes) || maxBodyBytes <= 0) {
+		throw new TypeError("maxBodyBytes must be a positive integer");
+	}
 	const handler = async (
 		request: Request,
 		context?: { params: Promise<Record<string, string | string[] | undefined>> },
 	) => {
+		if (exceedsContentLength(request, maxBodyBytes)) {
+			request.body?.cancel().catch(() => {});
+			return bodyTooLargeResponse(maxBodyBytes);
+		}
 		// Read the global per request, so a fetch replaced after the proxy was created is used.
 		const upstreamFetch = customFetch ?? fetch;
 		const auth =
@@ -758,7 +812,10 @@ export const createGatewayProxy = ({
 			}
 
 			// Node adapters give every method but GET and HEAD a body stream, so an empty one is bodyless too
-			const text = await request.text();
+			const text = await readBodyText(request.body, maxBodyBytes);
+			if (text === undefined) {
+				return bodyTooLargeResponse(maxBodyBytes);
+			}
 			if (text === "") {
 				return await forwardBodylessRequest(
 					request,

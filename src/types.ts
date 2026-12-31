@@ -71,6 +71,7 @@ export type ProxyErrorCode =
 	| "invalid_path"
 	| "invalid_json_body"
 	| "invalid_request_body"
+	| "body_too_large"
 	| "proxy_failed"
 	| "before_request_invalid"
 	| "after_response_failed"
@@ -141,6 +142,13 @@ export type CreateGatewayProxyOptions = {
 	 * @default "https://ai-gateway.vercel.sh/v4/ai"
 	 */
 	baseUrl?: string;
+	/**
+	 * The largest request body, in bytes, the proxy reads before answering 413 `body_too_large`.
+	 * A `content-length` above it is refused before the body is read; a body without one is counted as it streams.
+	 * A positive integer. The default, 10 MiB, covers a language model call with inline image parts.
+	 * @default 10485760
+	 */
+	maxBodyBytes?: number;
 	/**
 	 * Additional headers to send with requests.
 	 * The proxy sets `authorization`, `ai-gateway-auth-method` and `ai-gateway-protocol-version` after these, so they win.
