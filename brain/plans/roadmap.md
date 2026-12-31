@@ -14,8 +14,8 @@ A small route handler that lets an AI SDK client reach the Vercel AI Gateway thr
 
 Close a phase's tracking issue when its children are closed, and update its line here.
 
+Landed: the first npm release, #113: the owner enabled publishing on 2026-11-01 and every version from 0.2.0 on ships from this repository ([[development/release]], child #112); hooks on streams that end without `finish` ([[decisions/2026-10-21-hook-on-unfinished-streams]]); `modelId` on the language model hooks, so `afterResponse` can meter per model ([[architecture/proxy]] step 6).
+
 ## Maintenance
 
 The product is paused but kept releasable: dependency updates, security fixes and bug fixes still land, and a new feature needs an issue first.
-
-Landed: the first npm release, #113: the owner enabled publishing on 2026-11-01 and every version from 0.2.0 on ships from this repository ([[development/release]], child #112); hooks on streams that end without `finish` ([[decisions/2026-10-21-hook-on-unfinished-streams]]); `modelId` on the language model hooks, so `afterResponse` can meter per model ([[architecture/proxy]] step 6).
