@@ -9,4 +9,4 @@ Open unknowns found by reading [[architecture/proxy]] and [[architecture/streami
 3. **Non-language model kinds are untested against the real gateway.** Open, tracked in #70 under #114: it needs a gateway key and paid calls, which are the owner's ([[decisions/2026-10-08-no-gateway-key-in-ci]]).
 4. **Hook results are not validated.** Closed: on the owner's #70 decision of 2026-10-26, an `afterResponse` result with a missing or wrong-typed field is rejected, as an error naming the field on a non-streamed request (a 424 since [[decisions/2026-11-01-no-retry-after-answered-call]]) and by forwarding the original `finish` event on a stream ([[decisions/2026-10-26-strict-after-response-results]]). The check stops at the fields the proxy and the client read; the shape of each `content` part beyond its `type` is not checked.
 
-Items 1, 2 and 4 were decided by the owner in #70 on 2026-10-26 and built in #73; item 3 remains open in #70.
+Items 1, 2 and 4 were decided by the owner in #70 on 2026-10-26 and built in #73; item 3 remains open in #70, the only child left under #114.
