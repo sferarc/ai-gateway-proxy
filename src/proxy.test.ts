@@ -3837,6 +3837,111 @@ describe("createGatewayProxy", () => {
 		});
 	});
 
+	describe("maxBodyBytes", () => {
+		const bigBody = { prompt: [{ role: "user", content: "x".repeat(100) }] };
+
+		beforeEach(() => {
+			process.env.AI_GATEWAY_API_KEY = "test-api-key";
+		});
+
+		async function expectTooLarge(response: Response, limit: number): Promise<void> {
+			await expectGatewayError(
+				response,
+				413,
+				"invalid_request_error",
+				"body_too_large",
+				`Request body too large: the limit is ${limit} bytes`,
+			);
+		}
+
+		function streamedRequest(chunks: string[]): { request: Request; cancelled: () => boolean } {
+			let cancelled = false;
+			const encoder = new TextEncoder();
+			const body = new ReadableStream<Uint8Array>({
+				pull(controller) {
+					const chunk = chunks.shift();
+					if (chunk === undefined) {
+						controller.close();
+					} else {
+						controller.enqueue(encoder.encode(chunk));
+					}
+				},
+				cancel() {
+					cancelled = true;
+				},
+			});
+			const request = new Request("http://localhost/api/ai/language-model", {
+				method: "POST",
+				body,
+				duplex: "half",
+				headers: { "content-type": "application/json" },
+			} as RequestInit);
+			return { request, cancelled: () => cancelled };
+		}
+
+		it("refuses a content-length above the limit before reading the body or calling a hook", async () => {
+			const beforeRequest = vi.fn();
+			const proxy = createGatewayProxy({ maxBodyBytes: 50, beforeRequest });
+			const request = createMockRequest("http://localhost/api/ai/language-model", {
+				body: bigBody,
+				headers: { "content-length": "500" },
+			});
+			const text = vi.spyOn(request, "text");
+
+			await expectTooLarge(await proxy.POST(request, createMockContext(["language-model"])), 50);
+
+			expect(text).not.toHaveBeenCalled();
+			expect(beforeRequest).not.toHaveBeenCalled();
+			expect(mockFetch).not.toHaveBeenCalled();
+		});
+
+		it("refuses a body without content-length once the streamed bytes pass the limit", async () => {
+			const beforeRequest = vi.fn();
+			const proxy = createGatewayProxy({ maxBodyBytes: 20, beforeRequest });
+			const { request, cancelled } = streamedRequest(['{"a":"', "x".repeat(30), '"}']);
+
+			await expectTooLarge(await proxy.POST(request, createMockContext(["language-model"])), 20);
+
+			expect(cancelled()).toBe(true);
+			expect(beforeRequest).not.toHaveBeenCalled();
+			expect(mockFetch).not.toHaveBeenCalled();
+		});
+
+		it("accepts a body of exactly the limit", async () => {
+			mockFetch.mockResolvedValueOnce(createMockHttpResponse(createMockGatewayResponse()));
+			const payload = JSON.stringify(bigBody);
+			const limit = new TextEncoder().encode(payload).byteLength;
+			const proxy = createGatewayProxy({ maxBodyBytes: limit });
+			const { request } = streamedRequest([payload]);
+
+			const response = await proxy.POST(request, createMockContext(["language-model"]));
+
+			expect(response.status).toBe(200);
+		});
+
+		it("applies a default of 10 MiB", async () => {
+			const proxy = createGatewayProxy();
+			const request = createMockRequest("http://localhost/api/ai/language-model", {
+				body: bigBody,
+				headers: { "content-length": String(10 * 1024 * 1024 + 1) },
+			});
+
+			await expectTooLarge(
+				await proxy.POST(request, createMockContext(["language-model"])),
+				10 * 1024 * 1024,
+			);
+		});
+
+		it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
+			"throws for maxBodyBytes %s",
+			(value) => {
+				expect(() => createGatewayProxy({ maxBodyBytes: value })).toThrow(
+					"maxBodyBytes must be a positive integer",
+				);
+			},
+		);
+	});
+
 	describe("bodyless requests", () => {
 		const models = {
 			models: [
