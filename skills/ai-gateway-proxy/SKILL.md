@@ -144,5 +144,5 @@ const proxy = createGatewayProxy({
 
 ## More
 
-- Every option, hook rule and generated error code: https://github.com/sferarc/ai-gateway-proxy#readme
+- Every option, hook rule and generated error code: https://github.com/sferarc/ai-gateway-proxy#readme. The proxy sets no upstream deadline; to bound the wait for a gateway that never answers, pass the `fetch` wrapper from https://github.com/sferarc/ai-gateway-proxy#timing-out-the-upstream-call
 - A runnable Next.js app that checks the caller and meters each caller's tokens: https://github.com/sferarc/ai-gateway-proxy/tree/main/examples/nextjs

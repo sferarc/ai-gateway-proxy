@@ -501,6 +501,37 @@ The match is exact and ignores headers, so a request to any other path, includin
 
 The path, whether from `extractPath` or the route param, must stay relative: one that starts with `/`, contains `://`, or has a segment that fails to percent-decode, decodes to `.` or `..` or contains `/`, `\` or a NUL byte is rejected with `400 Invalid path` before anything is sent upstream.
 
+### Timing out the upstream call
+
+The proxy sets no deadline of its own: it passes the client's `signal` upstream, so a gateway that never answers holds the route until the client gives up. To bound the wait, pass a `fetch` that adds a deadline to that signal:
+
+```typescript
+import { createGatewayProxy } from "ai-gateway-proxy";
+
+const FIRST_BYTE_TIMEOUT_MS = 30_000;
+
+const proxy = createGatewayProxy({
+  async fetch(input, init) {
+    const deadline = new AbortController();
+    const timer = setTimeout(
+      () => deadline.abort(new Error("AI Gateway did not answer in time")),
+      FIRST_BYTE_TIMEOUT_MS,
+    );
+    const signals = init?.signal ? [init.signal, deadline.signal] : [deadline.signal];
+    try {
+      // Spreading init keeps the proxy's redirect: "manual".
+      return await fetch(input, { ...init, signal: AbortSignal.any(signals) });
+    } finally {
+      clearTimeout(timer);
+    }
+  },
+});
+```
+
+When the deadline passes first, the upstream `fetch` rejects and the client gets a 500 `proxy_failed` (see [Responses the proxy generates](#responses-the-proxy-generates)), which AI SDK clients retry. A client that aborts first still gets a 499, and its abort still cancels the upstream request, since the wrapper keeps the client's signal in the set.
+
+The deadline covers the time until the gateway sends its response headers, which for a streamed call is the first byte. The timer is cleared once `fetch` returns, so a long but healthy stream is not cut. Do not pass `AbortSignal.timeout(ms)` alone for this: its abort also errors the response body, ending every stream that runs past `ms`. Leave detecting a stream that stalls midway to the client's own timeout settings. `AbortSignal.any` is available in Node 20 and later, Bun, Deno and the Edge runtime.
+
 ### `afterResponse`
 
 - **Non-streamed responses:** receives the gateway's JSON body as `response`, and the value it returns is sent to the client instead, with the gateway's `usage` when the result has none, as on a stream, since an AI SDK client reads usage from every result. `undefined` or `null` forwards the upstream body. Any other result is checked against `GatewayResponse` (see "Result validation" below), and one that fails is answered with a 424 naming the problem instead of being sent. A hook that throws, or a gateway body that is not a JSON object, is a 424 too. The gateway has already answered, and billed, the call by then, and an AI SDK client retries a 5xx but not a 424, so the call is not paid for again.
