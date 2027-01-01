@@ -11,6 +11,7 @@ import type {
 } from "@ai-sdk/provider";
 import { EventSourceParserStream } from "@ai-sdk/provider-utils";
 import { gatewayResponseProblem } from "./hook-result";
+import { consoleLogger, type GatewayProxyLogger, logWarning } from "./logger";
 import type {
 	CreateGatewayProxyOptions,
 	GatewayResponse,
@@ -235,6 +236,7 @@ export function createStreamTransformer(
 	requestBody: LanguageModelV4CallOptions,
 	afterResponse: NonNullable<CreateGatewayProxyOptions["afterResponse"]>,
 	signal?: AbortSignal,
+	logger: GatewayProxyLogger = consoleLogger,
 ): ReadableStream<Uint8Array> {
 	const encoder = new TextEncoder();
 	const aggregator = new StreamContentAggregator();
@@ -267,7 +269,10 @@ export function createStreamTransformer(
 		if (typeof json !== "object" || json === null) {
 			if (!warnedNonJson) {
 				warnedNonJson = true;
-				console.warn("upstream stream event is not a JSON object, passing it through unparsed");
+				logWarning(
+					logger,
+					"upstream stream event is not a JSON object, passing it through unparsed",
+				);
 			}
 			return data;
 		}
@@ -309,12 +314,12 @@ export function createStreamTransformer(
 				response: aggregator.getResponse(),
 			});
 		} catch (error) {
-			console.error("afterResponse hook failed, forwarding original finish event:", error);
+			logger.error("afterResponse hook failed, forwarding original finish event:", error);
 			return undefined;
 		}
 		const problem = gatewayResponseProblem(modifiedResponse);
 		if (problem) {
-			console.error(
+			logger.error(
 				`afterResponse hook returned an invalid response, forwarding original finish event: ${problem}`,
 			);
 			return undefined;
@@ -335,7 +340,7 @@ export function createStreamTransformer(
 		try {
 			await afterResponse({ request: requestBody, response, incomplete });
 		} catch (error) {
-			console.error("afterResponse hook failed on an unfinished stream:", error);
+			logger.error("afterResponse hook failed on an unfinished stream:", error);
 		}
 	}
 
@@ -362,7 +367,7 @@ export function createStreamTransformer(
 					cancelled = true;
 					await reportIncomplete({ reason: "cancelled", cancelReason: signal.reason });
 				} else if (!cancelled) {
-					console.error("upstream stream failed, erroring the client stream:", error);
+					logger.error("upstream stream failed, erroring the client stream:", error);
 					await reportIncomplete({ reason: "error", error });
 				}
 				controller.error(error);

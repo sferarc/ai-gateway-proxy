@@ -7,6 +7,7 @@ import {
 	resolveTeamOption,
 } from "./auth";
 import { gatewayErrorProblem, gatewayResponseProblem, isRecord } from "./hook-result";
+import { consoleLogger, type GatewayProxyLogger } from "./logger";
 import { createStreamTransformer } from "./stream";
 import type {
 	CreateGatewayProxyOptions,
@@ -127,6 +128,7 @@ function buildUpstreamUrl(
 async function resolveHeadersOption(
 	headers: GatewayHeaders | undefined,
 	request: Request,
+	logger: GatewayProxyLogger,
 ): Promise<{ headers: Record<string, string> | undefined } | null> {
 	if (typeof headers !== "function") {
 		return { headers };
@@ -139,12 +141,12 @@ async function resolveHeadersOption(
 		if (isRecord(resolved) && Object.values(resolved).every((value) => typeof value === "string")) {
 			return { headers: resolved as Record<string, string> };
 		}
-		console.error(
+		logger.error(
 			"AI Gateway proxy: the headers option gave a value that is not an object of strings",
 		);
 		return null;
 	} catch (error) {
-		console.error(
+		logger.error(
 			"AI Gateway proxy: the headers option failed:",
 			error instanceof Error ? error.message : String(error),
 		);
@@ -284,11 +286,15 @@ function redirectRefusedResponse(res: Response): Response {
 	);
 }
 
-function proxyFailureResponse(request: Request, error: unknown): Response {
+function proxyFailureResponse(
+	request: Request,
+	error: unknown,
+	logger: GatewayProxyLogger,
+): Response {
 	if (request.signal.aborted) {
 		return new Response(null, { status: 499 });
 	}
-	console.error("AI Gateway proxy request failed:", error);
+	logger.error("AI Gateway proxy request failed:", error);
 	return proxyErrorResponse(
 		500,
 		"proxy_error",
@@ -308,6 +314,7 @@ async function forwardBodylessRequest(
 	auth: GatewayAuthToken,
 	teamIdOrSlug: string | undefined,
 	upstreamFetch: FetchFunction,
+	logger: GatewayProxyLogger,
 	customHeaders?: Record<string, string>,
 ): Promise<Response> {
 	try {
@@ -324,7 +331,7 @@ async function forwardBodylessRequest(
 
 		return await bodylessUpstreamResponse(res);
 	} catch (error) {
-		return proxyFailureResponse(request, error);
+		return proxyFailureResponse(request, error, logger);
 	}
 }
 
@@ -448,13 +455,14 @@ async function runOnError(
 	res: Response,
 	upstreamError: GatewayError,
 	requestBody: LanguageModelV4CallOptions,
+	logger: GatewayProxyLogger,
 ): Promise<GatewayError | Response> {
 	let result: unknown;
 	try {
 		result = await onError({ request: requestBody, error: upstreamError, status: res.status });
 	} catch (error) {
 		// A 500 would hide the upstream status and its retry-after, and make a 400 look retryable.
-		console.error("onError hook failed, forwarding the upstream error body:", error);
+		logger.error("onError hook failed, forwarding the upstream error body:", error);
 		return upstreamError;
 	}
 
@@ -463,12 +471,12 @@ async function runOnError(
 	}
 	// A JavaScript caller can return nothing, such as a hook that only logs.
 	if (result === undefined || result === null) {
-		console.error("onError hook returned no response, forwarding the upstream error body");
+		logger.error("onError hook returned no response, forwarding the upstream error body");
 		return upstreamError;
 	}
 	const problem = gatewayErrorProblem(result);
 	if (problem) {
-		console.error(
+		logger.error(
 			`onError hook returned an invalid error, forwarding the upstream error body: ${problem}`,
 		);
 		return upstreamError;
@@ -484,9 +492,10 @@ async function createErrorResponse(
 	upstreamError: GatewayError,
 	requestBody: LanguageModelV4CallOptions,
 	onError: CreateGatewayProxyOptions["onError"],
+	logger: GatewayProxyLogger,
 ): Promise<Response> {
 	const errorBody = onError
-		? await runOnError(onError, res, upstreamError, requestBody)
+		? await runOnError(onError, res, upstreamError, requestBody, logger)
 		: upstreamError;
 	if (errorBody instanceof Response) {
 		return errorBody;
@@ -506,7 +515,8 @@ function handleStreamingResponse(
 	res: Response,
 	requestBody: LanguageModelV4CallOptions,
 	afterResponse: CreateGatewayProxyOptions["afterResponse"],
-	signal?: AbortSignal,
+	signal: AbortSignal,
+	logger: GatewayProxyLogger,
 ): Response {
 	if (!res.body) {
 		return proxyErrorResponse(500, "proxy_error", "no_response_body", "No response body");
@@ -524,7 +534,13 @@ function handleStreamingResponse(
 	}
 
 	// Transform stream to call afterResponse on finish
-	const transformedStream = createStreamTransformer(res.body, requestBody, afterResponse, signal);
+	const transformedStream = createStreamTransformer(
+		res.body,
+		requestBody,
+		afterResponse,
+		signal,
+		logger,
+	);
 
 	return new Response(transformedStream, {
 		status: res.status,
@@ -542,15 +558,16 @@ async function handleJsonResponse(
 	requestBody: LanguageModelV4CallOptions,
 	afterResponse: NonNullable<CreateGatewayProxyOptions["afterResponse"]>,
 	signal: AbortSignal,
+	logger: GatewayProxyLogger,
 ): Promise<Response> {
 	try {
-		return await runAfterResponse(res, requestBody, afterResponse);
+		return await runAfterResponse(res, requestBody, afterResponse, logger);
 	} catch (error) {
 		// The handler answers a client abort with 499.
 		if (signal.aborted) {
 			throw error;
 		}
-		console.error("AI Gateway proxy failed after the gateway answered:", error);
+		logger.error("AI Gateway proxy failed after the gateway answered:", error);
 		return proxyErrorResponse(
 			ANSWERED_CALL_FAILURE_STATUS,
 			"proxy_error",
@@ -564,6 +581,7 @@ async function runAfterResponse(
 	res: Response,
 	requestBody: LanguageModelV4CallOptions,
 	afterResponse: NonNullable<CreateGatewayProxyOptions["afterResponse"]>,
+	logger: GatewayProxyLogger,
 ): Promise<Response> {
 	const parsed: unknown = await res.json();
 	if (!isRecord(parsed)) {
@@ -579,12 +597,12 @@ async function runAfterResponse(
 	});
 	// A JavaScript caller can return nothing.
 	if (modified === undefined || modified === null) {
-		console.error("afterResponse hook returned no response, forwarding the upstream body");
+		logger.error("afterResponse hook returned no response, forwarding the upstream body");
 	} else {
 		const problem = gatewayResponseProblem(modified);
 		if (problem) {
 			const message = `afterResponse hook returned an invalid response: ${problem}`;
-			console.error(message);
+			logger.error(message);
 			return proxyErrorResponse(
 				ANSWERED_CALL_FAILURE_STATUS,
 				"proxy_error",
@@ -627,10 +645,11 @@ async function forwardUpstreamResponse(
 	isStreaming: boolean,
 	{ afterResponse, onError }: LanguageModelHooks,
 	signal: AbortSignal,
+	logger: GatewayProxyLogger,
 ): Promise<Response> {
 	if (!res.ok) {
 		const errorBody = retypeProxyCredentialError(await parseErrorBody(res));
-		return await createErrorResponse(res, errorBody, requestBody, onError);
+		return await createErrorResponse(res, errorBody, requestBody, onError, logger);
 	}
 
 	// A 204 or 205 has no body to parse or hand to afterResponse, and a Response with it cannot carry one.
@@ -643,7 +662,7 @@ async function forwardUpstreamResponse(
 	}
 
 	if (isStreaming) {
-		return handleStreamingResponse(res, requestBody, afterResponse, signal);
+		return handleStreamingResponse(res, requestBody, afterResponse, signal, logger);
 	}
 
 	// Only afterResponse reads a success body; without it, or for an event stream or JSON Lines, it streams through.
@@ -651,7 +670,7 @@ async function forwardUpstreamResponse(
 		return passThroughResponse(res);
 	}
 
-	return await handleJsonResponse(res, requestBody, afterResponse, signal);
+	return await handleJsonResponse(res, requestBody, afterResponse, signal, logger);
 }
 
 /**
@@ -671,6 +690,7 @@ async function applyAfterRawResponse(
 	afterRawResponse: NonNullable<CreateGatewayProxyOptions["afterRawResponse"]>,
 	context: RawResponseContext,
 	signal: AbortSignal,
+	logger: GatewayProxyLogger,
 ): Promise<Response> {
 	try {
 		return await runAfterRawResponse(afterRawResponse, context);
@@ -679,7 +699,7 @@ async function applyAfterRawResponse(
 		if (signal.aborted || !context.response.ok) {
 			throw error;
 		}
-		console.error("AI Gateway proxy failed after the gateway answered:", error);
+		logger.error("AI Gateway proxy failed after the gateway answered:", error);
 		return proxyErrorResponse(
 			ANSWERED_CALL_FAILURE_STATUS,
 			"proxy_error",
@@ -739,6 +759,7 @@ export const createGatewayProxy = ({
 	onError,
 	beforeRawRequest,
 	afterRawResponse,
+	logger = consoleLogger,
 }: CreateGatewayProxyOptions = {}): CreateGatewayProxyResult => {
 	if (!Number.isSafeInteger(maxBodyBytes) || maxBodyBytes <= 0) {
 		throw new TypeError("maxBodyBytes must be a positive integer");
@@ -755,8 +776,8 @@ export const createGatewayProxy = ({
 		const upstreamFetch = customFetch ?? fetch;
 		const auth =
 			apiKey === undefined
-				? await getGatewayAuthToken()
-				: await resolveApiKeyOption(apiKey, request);
+				? await getGatewayAuthToken(logger)
+				: await resolveApiKeyOption(apiKey, request, logger);
 		if (!auth) {
 			// Not authentication_error: @ai-sdk/gateway replaces that message with advice about the client's own key.
 			return proxyErrorResponse(
@@ -768,7 +789,7 @@ export const createGatewayProxy = ({
 					: "AI Gateway authentication not configured: the apiKey option gave no key",
 			);
 		}
-		const resolvedTeam = await resolveTeamOption(teamIdOrSlug, request);
+		const resolvedTeam = await resolveTeamOption(teamIdOrSlug, request, logger);
 		if (!resolvedTeam) {
 			// Fail closed: without the team a multi-team credential would bill its default team.
 			return proxyErrorResponse(
@@ -779,7 +800,7 @@ export const createGatewayProxy = ({
 			);
 		}
 		const team = resolvedTeam.team;
-		const resolvedHeaders = await resolveHeadersOption(headers, request);
+		const resolvedHeaders = await resolveHeadersOption(headers, request, logger);
 		if (!resolvedHeaders) {
 			// Fail closed: the headers may carry what the caller relies on upstream, such as a tenant tag.
 			return proxyErrorResponse(
@@ -807,6 +828,7 @@ export const createGatewayProxy = ({
 					auth,
 					team,
 					upstreamFetch,
+					logger,
 					customHeaders,
 				);
 			}
@@ -823,6 +845,7 @@ export const createGatewayProxy = ({
 					auth,
 					team,
 					upstreamFetch,
+					logger,
 					customHeaders,
 				);
 			}
@@ -877,11 +900,11 @@ export const createGatewayProxy = ({
 				}
 				// A JavaScript caller can return nothing, such as a hook that only logs.
 				if (replaced === undefined || replaced === null) {
-					console.error("beforeRequest hook returned no request, sending the original body");
+					logger.error("beforeRequest hook returned no request, sending the original body");
 				} else if (!isRecord(replaced)) {
 					const message =
 						"beforeRequest hook returned an invalid request: the result must be an object";
-					console.error(message);
+					logger.error(message);
 					return proxyErrorResponse(500, "proxy_error", "before_request_invalid", message);
 				} else {
 					requestBody = replaced;
@@ -923,6 +946,7 @@ export const createGatewayProxy = ({
 					? withCallContext({ afterResponse, onError }, { modelId, incomingRequest: request })
 					: {},
 				request.signal,
+				logger,
 			);
 
 			if (afterRawResponse && rawContext) {
@@ -930,11 +954,12 @@ export const createGatewayProxy = ({
 					afterRawResponse,
 					{ ...rawContext, request: requestBody, response },
 					request.signal,
+					logger,
 				);
 			}
 			return response;
 		} catch (error) {
-			return proxyFailureResponse(request, error);
+			return proxyFailureResponse(request, error, logger);
 		}
 	};
 

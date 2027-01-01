@@ -15,12 +15,12 @@ Events are re-encoded with `sseEvent` (`src/stream.ts`), which writes one `data:
 
 ## Logging
 
-`createStreamTransformer` logs to the console so a truncated or unmetered stream leaves a server-side trace. It never logs event payloads, request bodies or tokens.
+`createStreamTransformer` logs so a truncated or unmetered stream leaves a server-side trace. It never logs event payloads, request bodies or tokens. Each line goes to its `logger` argument, which the proxy fills from the `logger` option ([[overview]], #272); without one, `console.error`, and `console.warn` for the warning. A logger without `warn` gets the warning on `error` (`logWarning` in `src/logger.ts`).
 
-- `console.error("upstream stream failed, erroring the client stream:", error)` when reading the upstream body fails mid-stream (connection reset, decoder error). The client stream is then errored with the same error.
-- `console.error("afterResponse hook failed on an unfinished stream:", error)` when the hook throws on a stream that ended, failed or was cancelled before `finish`.
-- `console.warn` once per stream on the first non-`DONE` event whose data is not a JSON object ("is not a JSON object, passing it through unparsed"). The event itself is still forwarded unchanged.
-- `console.error("afterResponse hook failed, forwarding original finish event:", error)` when the hook throws.
+- `error("upstream stream failed, erroring the client stream:", error)` when reading the upstream body fails mid-stream (connection reset, decoder error). The client stream is then errored with the same error.
+- `error("afterResponse hook failed on an unfinished stream:", error)` when the hook throws on a stream that ended, failed or was cancelled before `finish`.
+- `warn` once per stream on the first non-`DONE` event whose data is not a JSON object ("is not a JSON object, passing it through unparsed"). The event itself is still forwarded unchanged.
+- `error("afterResponse hook failed, forwarding original finish event:", error)` when the hook throws.
 
 A client cancel is not logged unless the hook throws: `cancel` sets a flag that suppresses the read error log, calls the hook with `incomplete` set, and cancels the upstream with the same reason without waiting for the hook.
 

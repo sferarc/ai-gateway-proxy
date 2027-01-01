@@ -8,6 +8,7 @@ import type {
 } from "@ai-sdk/provider";
 import type { FetchFunction } from "@ai-sdk/provider-utils";
 import type { GatewayApiKey, GatewayTeamIdOrSlug } from "./auth";
+import type { GatewayProxyLogger } from "./logger";
 
 /**
  * The response body from the AI Gateway for non-streaming requests.
@@ -336,6 +337,13 @@ export type CreateGatewayProxyOptions = {
 	afterRawResponse?: (
 		context: RawResponseContext,
 	) => Response | undefined | Promise<Response | undefined>;
+	/**
+	 * Receives every diagnostic the proxy writes: hook failures, invalid hook results, failed
+	 * options and authentication, and unfinished streams. `detail` is the error or value behind a
+	 * message, passed only when there is one. Without `warn`, warnings go to `error`.
+	 * @default `console.error`, and `console.warn` for warnings
+	 */
+	logger?: GatewayProxyLogger;
 };
 
 /**

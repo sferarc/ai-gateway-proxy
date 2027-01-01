@@ -456,7 +456,7 @@ Without the `apiKey` option, the proxy gets a credential on every request with `
 1. **API key:** the `AI_GATEWAY_API_KEY` environment variable
 2. **OIDC:** a Vercel OIDC token, available when deployed on Vercel
 
-`getGatewayAuthToken()` is exported. It resolves to `{ token, authMethod: "api-key" | "oidc" }`, or `null` when neither is available, in which case the proxy answers `500` with a `proxy_error` (see below). The proxy sends the token upstream as `authorization: Bearer <token>` with `ai-gateway-auth-method`, so the credential never reaches the client.
+`getGatewayAuthToken(logger?)` is exported. It resolves to `{ token, authMethod: "api-key" | "oidc" }`, or `null` when neither is available, after writing why OIDC failed to `logger` (see [Logging](#logging)), in which case the proxy answers `500` with a `proxy_error` (see below). The proxy sends the token upstream as `authorization: Bearer <token>` with `ai-gateway-auth-method`, so the credential never reaches the client.
 
 To take the key from somewhere else, such as a secret store or a key per tenant, pass `apiKey`: a string, or a function of the incoming `Request` that returns one or a promise of one. It runs on every request, before the body is read, so read the request's headers or URL, not its body. When `apiKey` is set it replaces the environment variable and OIDC: an empty or missing result, or a throw, answers `500` with a `proxy_error` without calling the gateway, and never falls back to the operator's own credential.
 
@@ -485,6 +485,7 @@ const proxy = createGatewayProxy({
 | `onError` | none | `({ request, modelId, incomingRequest, error, status }) => GatewayError \| Response`. Runs when the gateway returns a non-OK status; see below. |
 | `beforeRawRequest` | none | `({ kind, path, modelId, request, incomingRequest }) => unknown`. Runs on the calls that are not language model calls; see below. |
 | `afterRawResponse` | none | `({ kind, path, modelId, request, incomingRequest, response }) => Response \| undefined`. Runs on the response to those calls; see below. |
+| `logger` | `console` | `{ error(message, detail?), warn?(message, detail?) }`. Receives the proxy's diagnostics; see [Logging](#logging). |
 
 Each hook may also return a promise. `beforeRequest`, `afterResponse` and `onError` are typed for language model calls, and every hook runs only for requests with a body. Their `modelId` is the client's `ai-language-model-id` header, such as `openai/gpt-5`, since the call body does not name the model; it is `undefined` when the request has no such header. Every hook also gets `incomingRequest`, the `Request` the handler was called with, so it can tell who is calling from the request's headers or URL; its body has already been read, so use `request` for the body. A `GET` or `HEAD` request, such as the provider's `GET /config` model list, and any other request whose body is missing or empty, such as a bodyless `DELETE`, is forwarded without a body and without running any hook, and the upstream status and body come back unchanged, except that a redirect is answered with a 502 and a gateway `authentication_error` is retyped as below. A request body that neither `beforeRequest` nor `beforeRawRequest` receives is sent upstream as the client sent it; once either hook runs, the body it returns or leaves in place is serialised again.
 
@@ -597,6 +598,49 @@ createGatewayProxy({
 });
 ```
 
+### Logging
+
+The proxy writes a diagnostic when a hook or option fails or returns something it cannot use, when authentication is unavailable, and when a stream ends oddly. By default errors go to `console.error` and the one warning to `console.warn`. Pass `logger`, a `GatewayProxyLogger`, to send them elsewhere, such as a structured logger or a test that wants a quiet console; once it is set nothing goes to the console. Each call gets the message and, when there is one, `detail`: the thrown error, or only its message where the error could carry a credential. Without `warn`, the warning goes to `error`. The proxy calls the logger inside its own error handling, so a logger should not throw.
+
+```typescript
+import pino from "pino";
+
+const log = pino();
+
+const proxy = createGatewayProxy({
+  logger: {
+    error: (message, detail) => log.error({ err: detail }, message),
+    warn: (message, detail) => log.warn({ err: detail }, message),
+  },
+});
+```
+
+A logger is created once with the proxy, so to tag a line with the request or tenant, log it from a hook, which receives `incomingRequest`.
+
+| Level | Message | `detail` | When |
+| --- | --- | --- | --- |
+| error | `AI Gateway auth: no AI_GATEWAY_API_KEY and Vercel OIDC token unavailable:` | error message | No key is set and OIDC failed; the proxy answers 500 `auth_not_configured`. |
+| error | `AI Gateway auth: the apiKey option gave no key` | none | The `apiKey` option resolved to an empty or missing key. |
+| error | `AI Gateway auth: the apiKey option failed:` | error message | The `apiKey` function threw. |
+| error | `AI Gateway auth: the teamIdOrSlug option gave a value that is not a string` | none | The `teamIdOrSlug` function returned something else. |
+| error | `AI Gateway auth: the teamIdOrSlug option failed:` | error message | The `teamIdOrSlug` function threw. |
+| error | `AI Gateway proxy: the headers option gave a value that is not an object of strings` | none | The `headers` function returned something else. |
+| error | `AI Gateway proxy: the headers option failed:` | error message | The `headers` function threw. |
+| error | `AI Gateway proxy request failed:` | error | Anything answered with 500 `proxy_failed`, such as a failed `fetch`. |
+| error | `AI Gateway proxy failed after the gateway answered:` | error | A failure answered with 424 `after_response_failed`. |
+| error | `beforeRequest hook returned no request, sending the original body` | none | `beforeRequest` returned `undefined` or `null`. |
+| error | `beforeRequest hook returned an invalid request: the result must be an object` | none | `beforeRequest` returned another value that is not an object. |
+| error | `afterResponse hook returned no response, forwarding the upstream body` | none | `afterResponse` on a non-streamed call returned `undefined` or `null`. |
+| error | `afterResponse hook returned an invalid response: <problem>` | none | `afterResponse` on a non-streamed call failed the result validation. |
+| error | `afterResponse hook failed, forwarding original finish event:` | error | `afterResponse` threw on a stream's `finish` event. |
+| error | `afterResponse hook returned an invalid response, forwarding original finish event: <problem>` | none | `afterResponse` on a stream failed the result validation. |
+| error | `afterResponse hook failed on an unfinished stream:` | error | `afterResponse` threw on a stream that ended, failed or was cancelled before `finish`. |
+| error | `upstream stream failed, erroring the client stream:` | error | Reading the upstream stream failed. |
+| error | `onError hook failed, forwarding the upstream error body:` | error | `onError` threw. |
+| error | `onError hook returned no response, forwarding the upstream error body` | none | `onError` returned `undefined` or `null`. |
+| error | `onError hook returned an invalid error, forwarding the upstream error body: <problem>` | none | `onError` returned a body that is not a `GatewayError`. |
+| warn | `upstream stream event is not a JSON object, passing it through unparsed` | none | Once per stream, on the first event whose data is not a JSON object. |
+
 ## Responses the proxy generates
 
 Apart from forwarding the gateway's own responses, the handler can answer with a JSON `GatewayError` body, `{ "error": { "message", "type", "code" } }`, with the `type`, `code` and `message` below (`499` has an empty body). Branch on `code`, a `ProxyErrorCode`: it stays the same across releases, while a message may be reworded. `@ai-sdk/gateway` builds the same error from the body with or without it.
@@ -622,8 +666,8 @@ Apart from forwarding the gateway's own responses, the handler can answer with a
 
 ## Other exports
 
-- `createStreamTransformer(body, request, afterResponse, signal?)` and `StreamContentAggregator`: the pieces the proxy uses to run `afterResponse` on a stream, for building your own streaming handler. Pass `signal` when the upstream `fetch` uses it too, so an abort is reported as `cancelled` rather than as an upstream failure.
-- Types: `CreateGatewayProxyOptions`, `CreateGatewayProxyFn`, `CreateGatewayProxyResult`, `GatewayResponse`, `GatewayResponseMetadata`, `GatewayError`, `IncompleteStream`, `ModelCallKind`, `ProxyErrorCode`, the `error.code` values above, `RawRequestContext`, `RawResponseContext`, `GatewayAuthToken`, `GatewayApiKey`, the type of the `apiKey` option, `GatewayTeamIdOrSlug`, the type of the `teamIdOrSlug` option, and `GatewayHeaders`, the type of the `headers` option.
+- `createStreamTransformer(body, request, afterResponse, signal?, logger?)` and `StreamContentAggregator`: the pieces the proxy uses to run `afterResponse` on a stream, for building your own streaming handler. Pass `signal` when the upstream `fetch` uses it too, so an abort is reported as `cancelled` rather than as an upstream failure, and `logger` to receive its diagnostics instead of the console.
+- Types: `CreateGatewayProxyOptions`, `CreateGatewayProxyFn`, `CreateGatewayProxyResult`, `GatewayResponse`, `GatewayResponseMetadata`, `GatewayError`, `IncompleteStream`, `ModelCallKind`, `ProxyErrorCode`, the `error.code` values above, `RawRequestContext`, `RawResponseContext`, `GatewayAuthToken`, `GatewayApiKey`, the type of the `apiKey` option, `GatewayTeamIdOrSlug`, the type of the `teamIdOrSlug` option, `GatewayHeaders`, the type of the `headers` option, and `GatewayProxyLogger`, the type of the `logger` option.
 
 ## Documentation
 
