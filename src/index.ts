@@ -4,6 +4,7 @@ export {
 	type GatewayTeamIdOrSlug,
 	getGatewayAuthToken,
 } from "./auth";
+export type { GatewayProxyLogger } from "./logger";
 export { createGatewayProxy } from "./proxy";
 export { createStreamTransformer, StreamContentAggregator } from "./stream";
 export type {

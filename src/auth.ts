@@ -1,4 +1,5 @@
 import { getVercelOidcToken } from "@vercel/oidc";
+import { consoleLogger, type GatewayProxyLogger } from "./logger";
 
 export type GatewayAuthToken = {
 	token: string;
@@ -10,7 +11,9 @@ export type GatewayAuthToken = {
  * Tries API key first (AI_GATEWAY_API_KEY env var), then falls back to Vercel OIDC.
  * Returns `null` when neither is available, after logging why OIDC failed, and the proxy then answers 500.
  */
-export async function getGatewayAuthToken(): Promise<GatewayAuthToken | null> {
+export async function getGatewayAuthToken(
+	logger: GatewayProxyLogger = consoleLogger,
+): Promise<GatewayAuthToken | null> {
 	const apiKey = process.env.AI_GATEWAY_API_KEY;
 	if (apiKey) {
 		return { token: apiKey, authMethod: "api-key" };
@@ -21,7 +24,7 @@ export async function getGatewayAuthToken(): Promise<GatewayAuthToken | null> {
 		return { token: oidcToken, authMethod: "oidc" };
 	} catch (error) {
 		// Only the message: the error object could carry token material.
-		console.error(
+		logger.error(
 			"AI Gateway auth: no AI_GATEWAY_API_KEY and Vercel OIDC token unavailable:",
 			error instanceof Error ? error.message : String(error),
 		);
@@ -42,17 +45,18 @@ export type GatewayApiKey =
 export async function resolveApiKeyOption(
 	apiKey: GatewayApiKey,
 	request: Request,
+	logger: GatewayProxyLogger,
 ): Promise<GatewayAuthToken | null> {
 	try {
 		const key = typeof apiKey === "function" ? await apiKey(request) : apiKey;
 		if (typeof key === "string" && key !== "") {
 			return { token: key, authMethod: "api-key" };
 		}
-		console.error("AI Gateway auth: the apiKey option gave no key");
+		logger.error("AI Gateway auth: the apiKey option gave no key");
 		return null;
 	} catch (error) {
 		// Only the message: the error object could carry token material.
-		console.error(
+		logger.error(
 			"AI Gateway auth: the apiKey option failed:",
 			error instanceof Error ? error.message : String(error),
 		);
@@ -73,6 +77,7 @@ export type GatewayTeamIdOrSlug =
 export async function resolveTeamOption(
 	teamIdOrSlug: GatewayTeamIdOrSlug | undefined,
 	request: Request,
+	logger: GatewayProxyLogger,
 ): Promise<{ team: string | undefined } | null> {
 	try {
 		const team = typeof teamIdOrSlug === "function" ? await teamIdOrSlug(request) : teamIdOrSlug;
@@ -82,10 +87,10 @@ export async function resolveTeamOption(
 		if (typeof team === "string") {
 			return { team };
 		}
-		console.error("AI Gateway auth: the teamIdOrSlug option gave a value that is not a string");
+		logger.error("AI Gateway auth: the teamIdOrSlug option gave a value that is not a string");
 		return null;
 	} catch (error) {
-		console.error(
+		logger.error(
 			"AI Gateway auth: the teamIdOrSlug option failed:",
 			error instanceof Error ? error.message : String(error),
 		);
